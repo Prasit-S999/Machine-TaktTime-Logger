@@ -206,6 +206,31 @@ table.cmp td.down{color:#1565C0;font-weight:700}
 table.cmp tr.meta td{color:#666;font-size:.84rem}
 table.cmp tr.meta td:first-child{color:#444}
 
+
+/* Import dialog / chooser cards */
+.imp-file{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--bg);border:1px solid var(--line);border-left:6px solid var(--red);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.imp-ico{font-size:1.6rem}
+.imp-file>div:nth-child(2){flex:1;min-width:180px}
+.imp-target{display:flex;gap:6px;align-items:center;font-size:.9rem;color:var(--mute)}
+.imp-target b{color:var(--ink);margin-left:4px}
+.tag-takt.on{background:var(--red);border-color:var(--red);color:#fff}
+.imp-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.stat{border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;font-size:.84rem;color:var(--mute)}
+.stat .n{font-size:1.5rem;font-weight:700;color:var(--ink);line-height:1.2}
+.imp-sec{font-weight:700;font-size:.9rem;margin:12px 0 6px}
+.opt-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.opt-card{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--ctl);border-radius:14px;padding:12px 14px;cursor:pointer;transition:border-color .15s,background .15s}
+.opt-card:hover{border-color:var(--red)}
+.opt-card.on{border-color:var(--red);background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--red)}
+.opt-card input{position:absolute;opacity:0;pointer-events:none}
+.opt-ico{font-size:1.3rem;line-height:1.4}
+.rec{display:inline-block;background:var(--red);color:#fff;border-radius:999px;font-size:.7rem;padding:0 8px;vertical-align:middle}
+.choice{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-left:6px solid var(--red);border-radius:14px;padding:12px 14px;cursor:pointer;font:inherit;color:var(--ink);transition:box-shadow .15s,transform .15s}
+.choice:hover:not(:disabled){box-shadow:0 6px 16px rgba(235,10,30,.12);transform:translateY(-1px)}
+.choice:disabled{opacity:.5;cursor:not-allowed;border-left-color:var(--ctl)}
+.choice .ci-ico{width:42px;height:42px;border-radius:10px;background:var(--primary-soft);display:flex;align-items:center;justify-content:center;font-size:1.3rem;flex:none}
+.choice .go{margin-left:auto;color:var(--red);font-weight:700}
+
 /* Toast */
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2000;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
 .toast{background:#323232;color:#fff;padding:10px 16px;border-radius:8px;font-size:.88rem;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:90vw}
@@ -348,7 +373,7 @@ function modal({title, body, buttons = [], wide = false, onClose}) {
   bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
   $('#modals').appendChild(bg);
   const first = $('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea', b);
-  if (first) setTimeout(() => first.focus(), 30);
+  if (first) setTimeout(() => { if (!b.contains(document.activeElement)) first.focus(); }, 30); // never steal focus from a field already in use
   return {el: bg, body: b, close};
 }
 function confirmBox(title, html, okLabel = 'ยืนยัน', danger = false) {
@@ -680,9 +705,16 @@ function openEditLogin() {
     <div class="form-row"><label>ชื่อผู้แก้ไข (จะลงชื่อในช่อง User ทุกครั้งที่แก้)</label><input id="el-name" value="${esc(editor)}" autocomplete="name"></div>
     <div id="el-msg"></div>`,
     buttons: [{label: 'ยกเลิก'}, {label: 'เข้าโหมดแก้ไข', cls: 'primary', onClick: c => go(c)}]});
-  const go = close => {
+  let checking = false;
+  const go = async close => {
+    if (checking) return;
     const pw = $('#el-pw', m.el).value, name = $('#el-name', m.el).value.trim();
-    if (pw !== String(D.pw ?? '')) { $('#el-msg', m.el).innerHTML = '<div class="msg err">รหัสผ่านไม่ถูกต้อง</div>'; return; }
+    if (pw !== String(D.pw ?? '')) {
+      // the password may have just been changed on another device → load the latest data and check again
+      checking = true; $('#el-msg', m.el).innerHTML = '<div class="msg info">กำลังตรวจสอบรหัสผ่านล่าสุด...</div>';
+      try { await refresh(true); } finally { checking = false; }
+      if (pw !== String(D.pw ?? '')) { $('#el-msg', m.el).innerHTML = '<div class="msg err">รหัสผ่านไม่ถูกต้อง</div>'; return; }
+    }
     if (!name) { $('#el-msg', m.el).innerHTML = '<div class="msg err">กรุณาใส่ชื่อผู้แก้ไข</div>'; return; }
     editor = name; lsSet(LS.name, name); editMode = true;
     try { sessionStorage.setItem(LS.sess, '1'); } catch (e) {}
@@ -1224,14 +1256,6 @@ function parseCsv(text) {
   return rows;
 }
 
-function exportXlsx(shop) {
-  const P = paramsOf(shop.id), tk = taktsOf(shop.id);
-  const rows = [['Machine', 'Takt Time', ...P.map(p => p.name), 'Date', 'User', 'Remark']];
-  for (const m of machinesOf(shop.id)) for (const t of tk) rows.push([m.name, isNum(t.name) ? +t.name : t.name,
-    ...P.map(p => { const v = cv(m.id, t.id, p.id); return isNum(v) ? +v : v; }), isoToDMY(cv(m.id, t.id, '_d')), cv(m.id, t.id, '_u'), cv(m.id, t.id, '_r')]);
-  download(`${shop.name.replace(/[\\/:*?"<>|]/g, '_')}_TaktTime_${stamp()}.xlsx`, makeXlsx(rows, shop.name, [28, 11, ...P.map(() => 11), 12, 14, 30]));
-  toast('Export Excel แล้ว', 'ok');
-}
 function pickFile(accept, cb) {
   const fi = $('#file-in'); fi.value = ''; fi.accept = accept;
   fi.onchange = () => { const f = fi.files[0]; if (f) cb(f); }; fi.click();
@@ -1243,6 +1267,38 @@ const HEAD = {
   user: ['user', 'ผู้บันทึก', 'ผู้แก้ไข', 'recorder', 'บันทึกโดย', 'ผู้ลงข้อมูล'],
   remark: ['remark', 'remarks', 'หมายเหตุ', 'note', 'notes']
 };
+/** which takts the current view covers: one takt, or every takt when "ทั้งหมด" is selected */
+function viewTakts(shop) { const sel = currentTakt(shop.id), tk = taktsOf(shop.id); return (sel === '__ALL__' || !tk.length) ? {all: true, list: tk} : {all: false, list: tk.filter(t => t.id === sel)}; }
+function viewLabel(v) { return v.all || !v.list.length ? 'ทุก Takt' : taktLabel(v.list[0].name); }
+/** blank form: header row only, columns copied from a template shop → everyone fills the same layout */
+function openBlankForm(shop) {
+  const cands = [...D.shops].filter(s => paramsOf(s.id).length).sort((a, b) => (b.id === shop.id) - (a.id === shop.id) || coll.compare(a.name, b.name));
+  if (!cands.length) return toast('ยังไม่มี Shop ไหนที่มีหัวข้อ Parameter — เพิ่มหัวข้อใน ⚙️ จัดการ ก่อน', 'err', 5000);
+  const cols = sid => ['Machine', 'Takt Time', ...paramsOf(sid).map(p => p.name), 'Date', 'User', 'Remark'];
+  const box = document.createElement('div');
+  box.innerHTML = `<div class="form-row"><label>ใช้คอลัมน์ตาม Shop</label><select id="bf-src">${cands.map(c => `<option value="${c.id}">${esc(c.name)}${c.id === shop.id ? ' (Shop นี้)' : ''}</option>`).join('')}</select></div>
+    <div class="imp-sec">คอลัมน์ในฟอร์ม</div><div class="chips" id="bf-cols"></div>
+    <p class="hint" style="margin-top:10px">ไฟล์มีแค่หัวคอลัมน์ ให้กรอกชื่อเครื่องจักร · Takt Time (เช่น 60) · ค่าแต่ละหัวข้อ แล้วกด Import ที่หน้า <b>${esc(shop.name)}</b> — ระบบจะสร้างเครื่องจักร, Takt และหัวข้อที่ยังไม่มีให้เอง</p>`;
+  const draw = () => { $('#bf-cols', box).innerHTML = cols($('#bf-src', box).value).map(c => `<span class="chip on">${esc(c)}</span>`).join(''); };
+  box.addEventListener('change', draw);
+  modal({title: '📄 แบบฟอร์มเปล่า — ' + shop.name, body: box, buttons: [{label: 'ยกเลิก'}, {label: '⬇️ ดาวน์โหลดฟอร์ม', cls: 'primary', onClick: close => {
+    const src = $('#bf-src', box).value, h = cols(src);
+    download(`${shop.name}_Form_${stamp()}.xlsx`.replace(/[\/:*?"<>|]/g, '_'), makeXlsx([h], shop.name + ' Form', [28, 11, ...paramsOf(src).map(() => 11), 12, 14, 30]));
+    close(); toast('ดาวน์โหลดแบบฟอร์มเปล่าแล้ว', 'ok');
+  }}]});
+  draw();
+}
+function exportXlsx(shop) {
+  const P = paramsOf(shop.id), v = viewTakts(shop);
+  if (!v.list.length || !machinesOf(shop.id).length) return openBlankForm(shop);
+  const rows = [['Machine', 'Takt Time', ...P.map(p => p.name), 'Date', 'User', 'Remark']];
+  for (const m of machinesOf(shop.id)) for (const t of v.list) rows.push([m.name, isNum(t.name) ? +t.name : t.name,
+    ...P.map(p => { const val = cv(m.id, t.id, p.id); return isNum(val) ? +val : val; }), isoToDMY(cv(m.id, t.id, '_d')), cv(m.id, t.id, '_u'), cv(m.id, t.id, '_r')]);
+  const tag = v.all ? 'AllTakt' : 'Takt' + v.list[0].name;
+  download(`${shop.name}_${tag}_${stamp()}.xlsx`.replace(/[\\/:*?"<>|]/g, '_'), makeXlsx(rows, (shop.name + ' ' + (v.all ? 'All' : taktLabel(v.list[0].name))), [28, 11, ...P.map(() => 11), 12, 14, 30]));
+  toast(`Export Excel แล้ว — ${viewLabel(v)} (${rows.length - 1} แถว)`, 'ok');
+}
+const cleanTakt = s => String(s ?? '').trim().replace(/^(takt\s*time|takt|t\/t)\s*/i, '');
 async function importExcelFile(shop, file) {
   let rows;
   try { rows = /\.csv$/i.test(file.name) ? parseCsv(await file.text()) : await parseXlsx(await file.arrayBuffer()); }
@@ -1254,68 +1310,95 @@ async function importExcelFile(shop, file) {
     const n = normName(hname); if (!n) return;
     const k = Object.keys(HEAD).find(k => HEAD[k].includes(n));
     if (k) { if (col[k] == null) col[k] = i; return; }
-    const ex = paramsOf(shop.id).find(p => normName(p.name) === n);
     if (pcols.some(pc => normName(pc.name) === n)) return;
+    const ex = paramsOf(shop.id).find(p => normName(p.name) === n);
     pcols.push({i, name: hname, pid: ex ? ex.id : null});
   });
-  const body = rows.slice(hi + 1).filter(r => String(r[col.machine] ?? '').trim());
-  if (!body.length) return toast('ไม่พบข้อมูลใต้หัวคอลัมน์', 'err');
-  const tkNames = new Set(), mNames = new Set(); let badDates = 0;
-  for (const r of body) {
-    if (col.takt != null) { const tn = String(r[col.takt] ?? '').trim().replace(/^(takt|t\/t)\s*/i, ''); if (tn && !taktsOf(shop.id).some(t => normName(t.name) === normName(tn))) tkNames.add(tn); }
-    const mn = String(r[col.machine]).trim(); if (!nameTaken('machines', shop.id, mn)) mNames.add(normName(mn));
-    if (col.date != null && parseDateAny(r[col.date]) === null) badDates++;
+  const all = rows.slice(hi + 1).filter(r => String(r[col.machine] ?? '').trim());
+  if (!all.length) return toast('ไม่พบข้อมูลใต้หัวคอลัมน์', 'err');
+  const v = viewTakts(shop);
+  if (col.takt == null && !taktsOf(shop.id).length) return toast('Shop นี้ยังไม่มี Takt — ไฟล์ต้องมีคอลัมน์ Takt Time', 'err', 5000);
+  // rows that belong to the takt on screen (or every takt when viewing ทั้งหมด)
+  let body = all, skipped = {}, fixedTakt = null;
+  if (col.takt == null) { if (!v.all) fixedTakt = v.list[0].id; }
+  else if (!v.all) {
+    const want = normName(v.list[0].name);
+    body = all.filter(r => { const tn = cleanTakt(r[col.takt]); if (normName(tn) === want) return true; const k = tn || '(ว่าง)'; skipped[k] = (skipped[k] || 0) + 1; return false; });
   }
+  const nSkip = all.length - body.length;
   const newP = pcols.filter(p => !p.pid);
-  const tk = taktsOf(shop.id);
-  const m = modal({title: '⬆️ Import Excel — ' + shop.name, wide: true, body: `
-    <div class="msg info">ไฟล์ <b>${esc(file.name)}</b> · ${body.length} แถว · หัวข้อที่ตรงกัน ${pcols.length - newP.length} คอลัมน์</div>
-    <ul style="padding-left:20px;font-size:.9rem;margin-bottom:10px">
-      <li>เครื่องจักรใหม่: <b>${mNames.size}</b></li>
-      ${col.takt != null ? `<li>Takt ใหม่: <b>${tkNames.size ? [...tkNames].map(esc).join(', ') : '-'}</b></li>` : ''}
-      ${col.date == null ? '<li>ไม่มีคอลัมน์ Date — แถวที่ค่าเปลี่ยนจะลงวันที่วันนี้</li>' : ''}${badDates ? `<li style="color:var(--err)">วันที่อ่านไม่ได้ ${badDates} แถว (จะลงวันที่วันนี้แทน)</li>` : ''}
-      ${col.user == null ? `<li>ไม่มีคอลัมน์ User — จะลงชื่อ "${esc(editor)}"</li>` : ''}</ul>
-    ${col.takt == null ? `<div class="form-row"><label>ไฟล์ไม่มีคอลัมน์ Takt Time — ลงข้อมูลใน Takt</label><select id="im-takt">${tk.map(t => `<option value="${t.id}" ${currentTakt(shop.id) === t.id ? 'selected' : ''}>${esc(taktLabel(t.name))}</option>`).join('')}</select></div>` : ''}
-    ${newP.length ? `<div class="form-row"><label>คอลัมน์ที่ยังไม่มีในหัวข้อ — ติ๊กเพื่อเพิ่มเป็นหัวข้อใหม่</label><div class="chips">${newP.map((p, k) => `<label class="chip on"><input type="checkbox" data-np="${k}" checked>${esc(p.name)}</label>`).join('')}</div></div>` : ''}
-    <div class="form-row"><label>วิธีนำเข้า</label>
-      <label style="display:flex;gap:8px;font-size:.9rem"><input type="radio" name="im-mode" value="merge" checked> รวมข้อมูล — ทับเฉพาะช่องที่ในไฟล์มีค่า (ช่องว่างในไฟล์ไม่ลบค่าเดิม)</label>
-      <label style="display:flex;gap:8px;font-size:.9rem"><input type="radio" name="im-mode" value="replace"> แทนที่ — ล้างค่าทั้งหมดของ Shop นี้ แล้วใช้ค่าตามไฟล์</label></div>
-    <div id="im-msg"></div>`,
-    buttons: [{label: 'ยกเลิก'}, {label: 'นำเข้า', cls: 'primary', onClick: async close => {
-      if (col.takt == null && !tk.length) return $('#im-msg', m.el).innerHTML = '<div class="msg err">Shop นี้ยังไม่มี Takt — เพิ่ม Takt ก่อน หรือใส่คอลัมน์ Takt Time ในไฟล์</div>';
-      const mode = $('input[name=im-mode]:checked', m.el).value;
-      if (mode === 'replace' && !await confirmBox('ยืนยันการแทนที่', `ค่าทั้งหมดของ <b>${esc(shop.name)}</b> จะถูกล้างแล้วใช้ค่าตามไฟล์`, 'แทนที่', true)) return;
-      $$('[data-np]', m.el).forEach(cb => { if (!cb.checked) newP[+cb.dataset.np].skip = true; });
-      const fixedTakt = col.takt == null ? $('#im-takt', m.el).value : null;
-      const res = applyImport(shop, body, col, pcols, mode, fixedTakt);
-      close(); render();
-      toast(`นำเข้าแล้ว: ${res.rows} แถว · เปลี่ยน ${res.cells} ช่อง · เครื่องใหม่ ${res.newM}`, 'ok', 5000);
-    }}]});
-  $$('.chip input', m.el).forEach(cb => cb.addEventListener('change', () => cb.parentElement.classList.toggle('on', cb.checked)));
+  const tkNew = new Set(); if (v.all && col.takt != null) body.forEach(r => { const tn = cleanTakt(r[col.takt]); if (tn && !taktsOf(shop.id).some(t => normName(t.name) === normName(tn))) tkNew.add(tn); });
+  const mNew = new Set(body.map(r => String(r[col.machine]).trim()).filter(n => !nameTaken('machines', shop.id, n)).map(normName));
+  const target = v.all ? (col.takt == null ? null : 'ทุก Takt ตามไฟล์') : taktLabel(v.list[0].name);
+  const box = document.createElement('div');
+  box.innerHTML = `
+    <div class="imp-file"><span class="imp-ico">📊</span><div><b>${esc(file.name)}</b><div class="hint">${all.length} แถวในไฟล์ · หัวข้อที่ตรงกัน ${pcols.length - newP.length} คอลัมน์</div></div>
+      <div class="imp-target">นำเข้าที่<b>${esc(shop.name)}</b>${target ? `<span class="tag-takt on">${esc(target)}</span>` : ''}</div></div>
+    ${v.all && col.takt == null ? `<div class="form-row"><label>ไฟล์ไม่มีคอลัมน์ Takt Time — เลือก Takt ที่จะลงข้อมูล</label><select id="im-takt">${taktsOf(shop.id).map(t => `<option value="${t.id}">${esc(taktLabel(t.name))}</option>`).join('')}</select></div>` : ''}
+    ${nSkip ? `<div class="msg ${body.length ? 'warn' : 'err'}">${body.length ? `ข้าม ${nSkip} แถวที่ไม่ใช่ ${esc(target)}` : `ไฟล์นี้ไม่มีแถวของ ${esc(target)}`} (ในไฟล์มี ${Object.entries(skipped).map(([k, n]) => esc(taktLabel(k)) + ' ' + n + ' แถว').join(', ')})${body.length ? '' : ' — เปิดหน้า Takt ที่ตรงกับไฟล์ หรือเลือก "ทั้งหมด" แล้ว Import ใหม่'}</div>` : ''}
+    <div class="imp-stats">
+      <div class="stat"><span class="n">${body.length}</span><span>แถวที่จะนำเข้า</span></div>
+      <div class="stat"><span class="n" id="im-ch">-</span><span>ช่องที่ค่าจะเปลี่ยน</span></div>
+      <div class="stat"><span class="n">${mNew.size}</span><span>เครื่องจักรใหม่</span></div>
+      ${v.all ? `<div class="stat"><span class="n">${tkNew.size}</span><span>Takt ใหม่${tkNew.size ? ': ' + [...tkNew].map(esc).join(', ') : ''}</span></div>` : ''}
+    </div>
+    ${newP.length ? `<div class="imp-sec">คอลัมน์ที่ยังไม่มีในหัวข้อ — ติ๊กเพื่อเพิ่มเป็นหัวข้อใหม่</div><div class="chips">${newP.map((p, k) => `<label class="chip on"><input type="checkbox" data-np="${k}" checked>${esc(p.name)}</label>`).join('')}</div>` : ''}
+    <div class="imp-sec">วิธีนำเข้า</div>
+    <div class="opt-cards">
+      <label class="opt-card on"><input type="radio" name="im-mode" value="merge" checked><span class="opt-ico">🔀</span><span><b>รวมข้อมูล</b> <span class="rec">แนะนำ</span><br><span class="hint">ช่องที่ในไฟล์มีค่าจะทับค่าเดิม · ช่องว่างในไฟล์ไม่ลบค่าเดิม</span></span></label>
+      <label class="opt-card"><input type="radio" name="im-mode" value="replace"><span class="opt-ico">♻️</span><span><b>แทนที่</b><br><span class="hint">ล้างค่าเดิมของ ${esc(shop.name)} · ${esc(target || 'Takt ที่เลือก')} ทั้งหมด แล้วใช้ค่าตามไฟล์ (ช่องว่างในไฟล์ = ว่าง)</span></span></label>
+    </div>
+    <p class="hint" style="margin-top:10px">แถวที่ค่าเปลี่ยนจะลงวันที่วันนี้และชื่อ "${esc(editor)}" ให้อัตโนมัติ (ถ้าแก้ช่อง Date/User ในไฟล์เอง จะใช้ค่าที่แก้)</p>`;
+  const opts = () => {
+    $$('[data-np]', box).forEach(cb => { newP[+cb.dataset.np].skip = !cb.checked; });
+    return {mode: $('input[name=im-mode]:checked', box).value, fixed: fixedTakt || ($('#im-takt', box) ? $('#im-takt', box).value : null)};
+  };
+  const preview = () => { // dry run on a copy to count changed cells
+    const o = opts(); const saved = D, savedT = lastT; D = JSON.parse(JSON.stringify(D));
+    let r; try { r = applyImport(shop, body, col, pcols.map(p => ({...p})), o.mode, o.fixed, v, true); } finally { D = saved; lastT = savedT; }
+    $('#im-ch', box).textContent = r.cells;
+  };
+  box.addEventListener('change', e => {
+    if (e.target.name === 'im-mode') $$('.opt-card', box).forEach(c => c.classList.toggle('on', $('input', c).checked));
+    if (e.target.dataset.np != null) e.target.parentElement.classList.toggle('on', e.target.checked);
+    preview();
+  });
+  const m = modal({title: '⬆️ Import Excel', wide: true, body: box, buttons: [{label: 'ยกเลิก'}, {label: 'นำเข้า', cls: 'primary', onClick: async close => {
+    const o = opts();
+    if (o.mode === 'replace' && !await confirmBox('ยืนยันการแทนที่', `ค่าเดิมของ <b>${esc(shop.name)} · ${esc(target || '')}</b> จะถูกล้าง แล้วใช้ค่าตามไฟล์`, 'แทนที่', true)) return;
+    const res = applyImport(shop, body, col, pcols, o.mode, o.fixed, v, false);
+    close(); render();
+    toast(`นำเข้าแล้ว: ${res.rows} แถว · เปลี่ยน ${res.cells} ช่อง · เครื่องใหม่ ${res.newM}` + (nSkip ? ` · ข้าม ${nSkip} แถว` : ''), 'ok', 5000);
+  }}]});
+  if (!body.length) { const b = $$('.modal-f .btn', m.el).pop(); b.disabled = true; }
+  preview();
 }
-function applyImport(shop, body, col, pcols, mode, fixedTakt) {
+function applyImport(shop, body, col, pcols, mode, fixedTakt, v, dry) {
   const sid = shop.id; let cells = 0, newM = 0, rowsN = 0;
   for (const p of pcols) if (!p.pid && !p.skip) p.pid = newEntity('params', {s: sid, name: p.name, ord: paramsOf(sid).length}).id;
-  if (mode === 'replace') {
-    const ids = new Set(machinesOf(sid).map(m => m.id));
-    for (const k of Object.keys(D.cells)) if (ids.has(k.split('|')[0]) && D.cells[k][0] !== '') { D.cells[k] = ['', now()]; cells++; }
+  if (mode === 'replace') { // clear only what the import covers: the takt on screen, or the whole shop when viewing ทั้งหมด
+    const mids = new Set(machinesOf(sid).map(m => m.id)), tids = new Set(fixedTakt ? [fixedTakt] : (v.all ? taktsOf(sid) : v.list).map(t => t.id));
+    for (const k of Object.keys(D.cells)) { const [mm, tt] = k.split('|'); if (mids.has(mm) && tids.has(tt) && D.cells[k][0] !== '') { D.cells[k] = ['', now()]; cells++; } }
   }
   const findM = n => D.machines.find(m => m.s === sid && normName(m.name) === normName(n));
   const findT = n => D.takts.find(t => t.s === sid && normName(t.name) === normName(n));
   for (const r of body) {
     const mn = String(r[col.machine]).trim(); let m = findM(mn); if (!m) { m = newEntity('machines', {s: sid, name: mn}); newM++; }
     let tid = fixedTakt;
-    if (!tid) { const tn = String(r[col.takt] ?? '').trim().replace(/^(takt|t\/t)\s*/i, ''); if (!tn) continue; let t = findT(tn); if (!t) t = newEntity('takts', {s: sid, name: tn}); tid = t.id; }
+    if (!tid) { const tn = cleanTakt(r[col.takt]); if (!tn) continue; let t = findT(tn); if (!t) { if (!v.all) continue; t = newEntity('takts', {s: sid, name: tn}); } tid = t.id; }
     rowsN++; let ch = false;
-    const put = (f, v) => { v = String(v ?? '').trim(); if (mode === 'merge' && v === '') return; if (setCell(m.id, tid, f, v)) { ch = true; cells++; } };
+    const oldD = cv(m.id, tid, '_d'), oldU = cv(m.id, tid, '_u');
+    const put = (f, val) => { val = String(val ?? '').trim(); if (mode === 'merge' && val === '') return; if (setCell(m.id, tid, f, val)) { ch = true; cells++; } };
     for (const p of pcols) if (p.pid && !p.skip) put(p.pid, r[p.i]);
     if (col.remark != null) put('_r', r[col.remark]);
-    const d = col.date != null ? parseDateAny(r[col.date]) : '';
-    if (d) put('_d', d); else if (ch) setCell(m.id, tid, '_d', todayISO());
-    const u = col.user != null ? String(r[col.user] ?? '').trim() : '';
-    if (u) put('_u', u); else if (ch) setCell(m.id, tid, '_u', editor);
+    // Date/User: a value the person changed in the file wins; otherwise a changed row is signed today + editor
+    const fd = col.date != null ? parseDateAny(r[col.date]) : '';
+    const fu = col.user != null ? String(r[col.user] ?? '').trim() : '';
+    const dEdited = !!fd && fd !== oldD, uEdited = !!fu && fu !== oldU;
+    if (dEdited) { setCell(m.id, tid, '_d', fd); ch = true; } else if (ch) setCell(m.id, tid, '_d', todayISO());
+    if (uEdited) setCell(m.id, tid, '_u', fu); else if (ch) setCell(m.id, tid, '_u', editor);
   }
-  touch();
+  if (!dry) touch();
   return {rows: rowsN, cells, newM};
 }
 
@@ -1350,20 +1433,21 @@ $('#edit-btn').onclick = () => editMode ? exitEdit() : openEditLogin();
 $('#sync-btn').onclick = openSyncSettings;
 function chooser(title, items) {
   const m = modal({title, body: `<div style="display:flex;flex-direction:column;gap:10px">${items.map((it, i) =>
-    `<button class="btn" style="justify-content:flex-start;padding:12px 14px;white-space:normal;text-align:left" data-i="${i}" ${it.attr || ''} ${it.disabled ? 'disabled' : ''}><span style="font-size:1.4rem">${it.icon}</span><span><b>${esc(it.label)}</b><br><span class="hint">${esc(it.hint)}</span></span></button>`).join('')}</div>`});
+    `<button type="button" class="choice" data-i="${i}" ${it.attr || ''} ${it.disabled ? 'disabled' : ''}><span class="ci-ico">${it.icon}</span><span><b>${esc(it.label)}</b><br><span class="hint">${esc(it.hint)}</span></span><span class="go">›</span></button>`).join('')}</div>`});
   m.body.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b || b.disabled) return; m.close(); items[+b.dataset.i].run(); });
 }
 $('#hb-export').onclick = () => {
   const shop = route.view === 'shop' ? shopOf(route.id) : null;
   chooser('⬇️ Export', [
-    {icon: '📊', label: 'Excel (.xlsx)' + (shop ? ' — ' + shop.name : ''), hint: shop ? 'ทุกเครื่องจักร ทุก Takt ของ Shop นี้ (แก้ใน Excel แล้ว Import กลับได้)' : 'เปิดหน้า Shop ก่อน แล้วกด Export', attr: 'data-exp="xlsx"', disabled: !shop, run: () => exportXlsx(shop)},
+    {icon: '📊', label: 'Excel (.xlsx)' + (shop && viewTakts(shop).list.length ? ' — ' + shop.name + ' · ' + viewLabel(viewTakts(shop)) : ''), hint: !shop ? 'เปิดหน้า Shop และเลือก Takt ก่อน แล้วกด Export' : (machinesOf(shop.id).length && taktsOf(shop.id).length ? 'ทุกเครื่องจักรของ Takt ที่เปิดดูอยู่ (แก้ใน Excel แล้ว Import กลับได้)' : 'Shop นี้ยังไม่มีข้อมูล — ใช้ "แบบฟอร์มเปล่า" ด้านล่าง'), attr: 'data-exp="xlsx"', disabled: !shop || !machinesOf(shop.id).length || !taktsOf(shop.id).length, run: () => exportXlsx(shop)},
+    {icon: '📄', label: 'แบบฟอร์มเปล่า (Excel)', hint: shop ? 'มีแค่หัวคอลัมน์ตาม Shop ที่เลือก ใช้กรอกข้อมูล Shop ใหม่แล้ว Import กลับ' : 'เปิดหน้า Shop ก่อน แล้วกด Export', attr: 'data-exp="form"', disabled: !shop, run: () => openBlankForm(shop)},
     {icon: '💾', label: 'JSON — สำรองข้อมูลทุก Shop', hint: 'ไฟล์สำรองทั้งระบบ ใช้กู้คืนด้วย Import JSON', attr: 'data-exp="json"', run: exportJson}]);
 };
 $('#hb-import').onclick = () => {
   if (!editMode) { toast('ต้องเข้าโหมดแก้ไขก่อน Import'); return openEditLogin(); }
   const shop = route.view === 'shop' ? shopOf(route.id) : null;
   chooser('⬆️ Import', [
-    {icon: '📊', label: 'Excel / CSV' + (shop ? ' — เข้า ' + shop.name : ''), hint: shop ? 'นำเข้าค่าจากไฟล์ .xlsx หรือ .csv เข้า Shop นี้' : 'เปิดหน้า Shop ก่อน แล้วกด Import', attr: 'data-imp="xlsx"', disabled: !shop, run: () => pickFile('.xlsx,.csv', f => importExcelFile(shop, f))},
+    {icon: '📊', label: 'Excel / CSV' + (shop && viewTakts(shop).list.length ? ' — เข้า ' + shop.name + ' · ' + viewLabel(viewTakts(shop)) : ''), hint: shop ? 'นำเข้าเฉพาะ Takt ที่เปิดดูอยู่ (เลือก "ทั้งหมด" เพื่อนำเข้าทุก Takt ในไฟล์)' : 'เปิดหน้า Shop และเลือก Takt ก่อน แล้วกด Import', attr: 'data-imp="xlsx"', disabled: !shop, run: () => pickFile('.xlsx,.csv', f => importExcelFile(shop, f))},
     {icon: '💾', label: 'JSON — กู้คืน/รวมข้อมูลทุก Shop', hint: 'ใช้ไฟล์ที่ได้จาก Export JSON', attr: 'data-imp="json"', run: () => pickFile('.json,application/json', importJsonFile)}]);
 };
 $('#hb-print').onclick = () => { if (shopOf(route.id)) doPrint(); };
